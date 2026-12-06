@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Book Exchange Shelf – Cairo University</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--chip:rgba(255,252,246,.88);--chipfg:#2b2a26;--line:rgba(0,0,0,.15)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--chip:rgba(38,34,30,.88);--chipfg:#f1e9dc;--line:rgba(255,255,255,.2)}}
+:root[data-theme="dark"]{--chip:rgba(38,34,30,.88);--chipfg:#f1e9dc;--line:rgba(255,255,255,.2)}
+html,body{margin:0;height:100%;background:#eee5d6;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+.ui{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));display:flex;justify-content:space-between;align-items:center;gap:8px;pointer-events:none}
+.chip{background:var(--chip);color:var(--chipfg);border:1px solid var(--line);border-radius:999px;padding:8px 14px;font-size:13px;pointer-events:auto}
+button.chip{cursor:pointer;font:inherit;font-size:13px}
+</style>
+</head>
+<body>
+<div class="ui"><span class="chip">Drag to rotate · scroll or pinch to zoom</span><button class="chip" id="reset">Reset view</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+const GREEN='#1f4d2e';
+const F=(w,s)=>`${w} ${s}px Cairo, "Noto Sans Arabic", sans-serif`;
+Promise.race([Promise.all(["800 100px Cairo","600 60px Cairo","400 40px Cairo"].map(f=>document.fonts.load(f,"بدّل كتابك"))),new Promise(r=>setTimeout(r,2500))]).catch(()=>{}).then(build);
+
+function build(){
+const scene=new THREE.Scene();scene.background=new THREE.Color(0xeee5d6);scene.fog=new THREE.Fog(0xeee5d6,500,1200);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;document.body.prepend(renderer.domElement);
+const camera=new THREE.PerspectiveCamera(28,1,10,2000);
+
+// ---- Groups (editable hierarchy)
+const G=n=>{const g=new THREE.Group();g.name=n;scene.add(g);return g};
+const structure=G('Main Wooden Structure'),donation=G('Donation Section'),borrow=G('Borrowing Section'),
+books=G('Books and Book Covers'),brand=G('Branding and Arabic Signage'),instr=G('Instruction Panel'),rig=G('Camera and Lighting');
+rig.add(camera);
+
+// ---- Procedural wood (no external images)
+function wood(base,seed){
+ const c=document.createElement('canvas');c.width=c.height=512;const x=c.getContext('2d');
+ x.fillStyle=base;x.fillRect(0,0,512,512);let s=seed;const R=()=>(s=(s*16807)%2147483647)/2147483647;
+ for(let i=0;i<170;i++){const y=R()*512,a=R()*.13+.03;
+  x.strokeStyle=R()>.5?`rgba(70,40,15,${a})`:`rgba(255,235,200,${a})`;x.lineWidth=R()*3+.5;x.beginPath();x.moveTo(0,y);
+  for(let k=0;k<=8;k++)x.lineTo(k*64,y+Math.sin(k*.9+i)*(3+R()*4));x.stroke();}
+ for(let i=0;i<2;i++){const kx=R()*512,ky=R()*512;for(let r=3;r>0;r--){x.strokeStyle=`rgba(60,32,10,${.12*r})`;x.lineWidth=2;x.beginPath();x.ellipse(kx,ky,9*r,4*r,0,0,7);x.stroke();}}
+ const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(1/45,1/45);t.anisotropy=8;return t;}
+const mat=t=>new THREE.MeshStandardMaterial({map:t,roughness:.85});
+const mPly=mat(wood('#d2ae7d',11)),mOld=mat(wood('#b48c5a',23)),mPine=mat(wood('#e6cd9f',37));
+const mGreen=new THREE.MeshStandardMaterial({color:0x1f4d2e,roughness:.8});
+
+// ---- Rounded-corner wooden part (profile in XY, thickness along Z)
+function rbox(w,h,t,r,m){const b=.3,x=w/2-b,y=h/2-b;r=Math.min(r,x,y);const s=new THREE.Shape();
+ s.moveTo(-x+r,-y);s.lineTo(x-r,-y);s.quadraticCurveTo(x,-y,x,-y+r);s.lineTo(x,y-r);s.quadraticCurveTo(x,y,x-r,y);
+ s.lineTo(-x+r,y);s.quadraticCurveTo(-x,y,-x,y-r);s.lineTo(-x,-y+r);s.quadraticCurveTo(-x,-y,-x+r,-y);
+ const g=new THREE.ExtrudeGeometry(s,{depth:t-2*b,bevelEnabled:true,bevelThickness:b,bevelSize:b,bevelSegments:2,curveSegments:5});
+ g.translate(0,0,-(t-2*b)/2);const o=new THREE.Mesh(g,m);o.castShadow=o.receiveShadow=true;return o;}
+const put=(o,p,x,y,z)=>{o.position.set(x,y,z);p.add(o);return o};
+const board=(w,d,t,r,m)=>{const o=rbox(w,d,t,r,m);o.rotation.x=-Math.PI/2;return o}; // horizontal board
+const side=(d,h,t,r,m)=>{const o=rbox(d,h,t,r,m);o.rotation.y=Math.PI/2;return o}; // vertical panel
+
+// ---- Main wooden structure (100 x 140 x 30 cm)
+put(rbox(100,14,26,1,mOld),structure,0,7,0);                 // stable base / plinth
+put(side(30,104,2,3.5,mOld),structure,-49,66,0);              // left side panel
+put(side(30,104,2,3.5,mOld),structure,49,66,0);               // right side panel
+put(side(28,104,2,1.5,mPly),structure,0,66,0);                // central divider
+put(rbox(96,102,1,.5,mPly),structure,0,65,-14.5);             // back panel (stiffens frame)
+put(board(100,30,2,2.5,mPly),structure,0,117,0);              // top board
+put(rbox(3,10,12,.5,mOld),structure,-42,123,3);               // sign braces
+put(rbox(3,10,12,.5,mOld),structure,42,123,3);
+
+// ---- Sections: 3 levels each, raised lips, header fascia
+const tops=[16,48,80];
+[[-1,donation],[1,borrow]].forEach(([s,grp])=>{
+ const cx=s*24.5;
+ tops.forEach(t=>{put(board(47,28,2,1.5,mPly),grp,cx,t-1,0);put(rbox(47,3,1,.5,mOld),grp,cx,t+1.5,13.5);});
+ put(rbox(47,8,1.4,1.2,mPine),grp,cx,112,13.6);
+ const st=new THREE.Mesh(new THREE.BoxGeometry(47,.7,.3),mGreen);put(st,brand,cx,108.4,14.4);
+});
+
+// ---- Arabic text on transparent planes (browser-shaped RTL text)
+function txt(Wc,Hc,W,H,draw,x,y,z,parent){
+ const c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d');
+ g.direction='rtl';g.textAlign='center';g.textBaseline='middle';g.fillStyle=GREEN;draw(g,W,H);
+ const t=new THREE.CanvasTexture(c);t.anisotropy=8;
+ const m=new THREE.Mesh(new THREE.PlaneGeometry(Wc,Hc),new THREE.MeshStandardMaterial({map:t,transparent:true,roughness:.9,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));
+ m.position.set(x,y,z);parent.add(m);return m;}
+
+// Top sign 96 x 22 cm
+put(rbox(96,22,2.5,2,mPine),brand,0,129,10);
+put(new THREE.Mesh(new THREE.BoxGeometry(96,.8,.3),mGreen),brand,0,119.6,11.4);
+txt(96,22,1920,440,(g,W)=>{
+ g.font=F(800,148);g.fillText("بدّل كتابك، جدّد قراءتك",W/2,112);
+ g.font=F(600,88);g.fillText("رف تبادل الكتب",W/2,232);
+ g.globalAlpha=.5;g.fillRect(140,292,W-280,4);g.fillRect(W/2-2,330,4,70);g.globalAlpha=1;
+ g.font=F(600,60);g.fillText("قسم المكتبات والمعلومات",1400,366);g.fillText("كلية الآداب – جامعة القاهرة",520,366);
+},0,129,11.3,brand);
+
+// Section signs
+[[-1,"اترك كتابك"],[1,"استعر كتابًا"]].forEach(([s,t])=>
+ txt(47,8,940,160,(g,W,H)=>{g.font=F(800,100);g.fillText(t,W/2,H/2+4)},s*24.5,112,14.32,brand));
+
+// Instruction panel 72 x 12 cm on the base
+put(rbox(72,12,1.6,1,mPine),instr,0,7,13.8);
+txt(72,12,1440,240,(g,W)=>{
+ g.textAlign='right';const X=W-70;
+ g.font=F(800,46);g.fillText("طريقة المشاركة",X,38);
+ g.globalAlpha=.5;g.fillRect(X-420,64,420,3);g.globalAlpha=1;
+ g.font=F(600,40);
+ g.fillText("1. أحضر كتابًا صالحًا للقراءة.",X,112);
+ g.fillText("2. اترك كتابك في قسم التبادل.",X,160);
+ g.fillText("3. اختر أو استعر كتابًا آخر.",X,208);
+},0,7,14.62,instr);
+
+// ---- Books (12): spine faces front; ~60%+ of shelf space left free
+const C={g:0x2f5d3a,b:0xd9c7a3,n:0x22385e,br:0x6b4426,t:0xb8654a};
+const pageM=new THREE.MeshStandardMaterial({color:0xefe5cf,roughness:.95});
+function book(t,h,d,col){
+ const g=new THREE.Group(),cm=new THREE.MeshStandardMaterial({color:col,roughness:.8}),
+ st=new THREE.MeshStandardMaterial({color:col===C.b?0x2f5d3a:0xe9dcc0,roughness:.8});
+ const add=(w,hh,dd,x,y,z,m)=>{const o=new THREE.Mesh(new THREE.BoxGeometry(w,hh,dd),m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;g.add(o)};
+ add(t,h,.5,0,0,d/2-.25,cm);add(.35,h,d,-t/2+.175,0,0,cm);add(.35,h,d,t/2-.175,0,0,cm);
+ add(t-.7,h-.5,d-.5,0,0,-.25,pageM);add(t+.04,h*.07,.54,0,h*.28,d/2-.25,st);add(t+.04,h*.07,.54,0,-h*.28,d/2-.25,st);
+ return g;}
+const up=(x,t,h,d,col,top)=>{const b=book(t,h,d,col);put(b,books,x,top+h/2,9-d/2)};
+const flat=(x,t,w,d,col,y)=>{const b=book(t,w,d,col);b.rotation.z=Math.PI/2;put(b,books,x,y+t/2,9-d/2)};
+// Donation, level 1: three upright
+up(-45.5,4.2,25,20,C.g,16);up(-41,3,23,19,C.n,16);up(-36.8,5,27,21,C.br,16);
+// Donation, level 2: horizontal stack of three
+flat(-30,3.2,23,17,C.b,48);flat(-29.2,2.6,21,16,C.t,51.2);flat(-30.5,4,24,18,C.n,53.8);
+// Borrowing, level 2: three upright
+up(44.5,4,26,20,C.g,48);up(40.6,3.4,24,19,C.t,48);up(37.6,2.4,22,18,C.n,48);
+// Borrowing, level 3: stack of two + one upright
+flat(14,4.4,25,19,C.br,80);flat(14.6,3,22,17,C.g,84.4);up(28,3.6,28,20,C.t,80);
+
+// ---- Floor + lighting
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(2500,2500),new THREE.MeshStandardMaterial({color:0xe7dccb,roughness:1}));
+floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);
+rig.add(new THREE.HemisphereLight(0xfff4e4,0xcdbfa8,1.05));
+const sun=new THREE.DirectionalLight(0xfff0dc,.85);sun.position.set(140,230,170);sun.target.position.set(0,60,0);
+sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);Object.assign(sun.shadow.camera,{left:-150,right:150,top:200,bottom:-60,near:50,far:600});
+sun.shadow.radius=4;sun.shadow.bias=-.0004;rig.add(sun,sun.target);
+const fill=new THREE.DirectionalLight(0xe6eeff,.3);fill.position.set(-200,90,120);rig.add(fill);
+
+// ---- Camera: front three-quarter
+const controls=new THREE.OrbitControls(camera,renderer.domElement);
+controls.enableDamping=true;controls.target.set(0,68,0);controls.maxPolarAngle=1.5;controls.minDistance=110;controls.maxDistance=700;
+const dir=new THREE.Vector3(.5,.3,.85).normalize();
+function view(){const d=330*Math.max(1,.9/camera.aspect);camera.position.copy(controls.target).addScaledVector(dir,d);controls.update();}
+function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();}
+resize();view();
+addEventListener('resize',()=>{resize();view()});
+document.getElementById('reset').onclick=view;
+(function loop(){controls.update();renderer.render(scene,camera);requestAnimationFrame(loop)})();
+}
+</script>
+</body>
+</html>
